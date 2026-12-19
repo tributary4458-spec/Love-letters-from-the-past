@@ -1,0 +1,105 @@
+.love-letters-root {
+  --ll-bg-canvas: #fbf9f5;
+  --ll-bg-surface: #f3eee4;
+  --ll-bg-paper: #fffdf9;
+  --ll-border-hairline: #e4ddd0;
+  --ll-text-ink: #1c1917;
+  --ll-text-muted: #6e655b;
+  --ll-accent-wax: #881d2b;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--ll-text-ink);
+}
+
+.love-letters-root.dark {
+  --ll-bg-canvas: #131110;
+  --ll-bg-surface: #1d1917;
+  --ll-bg-paper: #191614;
+  --ll-border-hairline: #2e2824;
+  --ll-text-ink: #efe9df;
+  --ll-text-muted: #9e9387;
+  --ll-accent-wax: #c43b4d;
+  color: var(--ll-text-ink);
+}
+
+.love-letters-root .font-editorial {
+  font-family: 'Cormorant Garamond', 'Noto Serif Devanagari', 'Noto Serif JP', 'Noto Serif SC', Georgia, serif;
+}
+
+.love-letters-root .font-ui {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.love-letters-root .font-metrics {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle cotton-rag archival paper grain */
+.love-letters-root .paper-texture {
+  background-image: radial-gradient(rgba(120, 100, 75, 0.035) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+.love-letters-root.dark .paper-texture {
+  background-image: radial-gradient(rgba(235, 220, 195, 0.03) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+@keyframes llCaretPulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.love-letters-root .ink-caret {
+  animation: llCaretPulse 1.15s ease-in-out infinite;
+}
+
+@keyframes llGentleErrorShake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-2px);
+  }
+  75% {
+    transform: translateX(2px);
+  }
+}
+
+.love-letters-root .error-nudge {
+  animation: llGentleErrorShake 160ms ease-out;
+}
+
+@keyframes llSmokeInitialVeil {
+  0% {
+    opacity: 0.96;
+  }
+  22% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.love-letters-root .ll-smoke-initial-veil {
+  background: radial-gradient(
+    ellipse at 50% 42%,
+    rgba(6, 5, 5, 0.98) 0%,
+    rgba(11, 9, 9, 0.94) 55%,
+    rgba(18, 15, 14, 0.88) 100%
+  );
+  animation: llSmokeInitialVeil 950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .love-letters-root .ink-caret,
+  .love-letters-root .error-nudge,
+  .love-letters-root .ll-smoke-initial-veil {
+    animation: none;
+  }
+}

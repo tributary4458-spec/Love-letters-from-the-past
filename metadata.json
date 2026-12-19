@@ -1,0 +1,6 @@
+{
+  "name": "Love Letters from the Past — typingdrills.net",
+  "description": "Practice typing through historical romantic correspondence accompanied by living interactive scenes and ambient period music.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
