@@ -145,6 +145,30 @@ function isFlexibleCharEquivalent(
   return false;
 }
 
+function getScrollContainer(el: HTMLElement): HTMLElement | Window {
+  let parent = el.parentElement;
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    const style = window.getComputedStyle(parent);
+    const overflowY = style.overflowY;
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
+      parent.scrollHeight > parent.clientHeight + 2
+    ) {
+      return parent;
+    }
+    parent = parent.parentElement;
+  }
+  return window;
+}
+
+const STICKY_BAR_BG: Record<ResolvedSkin, string> = {
+  notebook: 'bg-[#FFFDF8]/95 dark:bg-[#19191B]/95',
+  regal: 'bg-[#FDF8EC]/95 dark:bg-[#1B1713]/95',
+  wartorn: 'bg-[#EFE5D1]/95 dark:bg-[#1D1916]/95',
+  letterhead: 'bg-[#FFFDF9]/95 dark:bg-[#18171A]/95',
+  'indian-heritage': 'bg-[#FFF9ED]/95 dark:bg-[#1E1614]/95'
+};
+
 export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
   letter,
   pairedLetter,
@@ -159,8 +183,14 @@ export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
   onOpenPairedLetter
 }) => {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const innerFrameRef = useRef<HTMLDivElement | null>(null);
+  const stickyHeaderRef = useRef<HTMLDivElement | null>(null);
   const activeCharRef = useRef<HTMLSpanElement | null>(null);
   const isComposingRef = useRef(false);
+  const hasUserTypedOrFocusedRef = useRef(false);
+  const lastScrolledLineYRef = useRef<number | null>(null);
+  const isInitialMountRef = useRef(true);
+  const lastScrollBehaviorTimeRef = useRef(0);
 
   const [typedIndex, setTypedIndex] = useState(0);
   const [partialBuffer, setPartialBuffer] = useState('');
@@ -206,9 +236,94 @@ export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
   const hasTwoPages = pageBreakIndex !== -1;
   const currentPage = hasTwoPages && typedIndex > pageBreakIndex ? 2 : 1;
 
+  // Sync hidden textarea directly to the active character so mobile keyboards & IME popups follow your line
+  const syncTextareaAnchor = () => {
+    const inputEl = inputRef.current;
+    const charEl = activeCharRef.current;
+    const frameEl = innerFrameRef.current;
+    if (!inputEl || !charEl || !frameEl) return;
+
+    const charRect = charEl.getBoundingClientRect();
+    const frameRect = frameEl.getBoundingClientRect();
+    const top = Math.max(0, Math.round(charRect.top - frameRect.top));
+    const left = Math.max(0, Math.round(charRect.left - frameRect.left));
+    inputEl.style.top = `${top}px`;
+    inputEl.style.left = `${left}px`;
+  };
+
+  // Scroll smoothly only when the active character leaves the comfortable reading zone
+  const ensureActiveLineVisible = (options?: { force?: boolean; instant?: boolean }) => {
+    const charEl = activeCharRef.current;
+    if (!charEl) return;
+
+    const force = options?.force ?? false;
+    const scrollTarget = getScrollContainer(charEl);
+    const charRect = charEl.getBoundingClientRect();
+    const stickyHeight = stickyHeaderRef.current?.getBoundingClientRect().height ?? 0;
+
+    const vv = window.visualViewport;
+    const vvTop = vv ? vv.offsetTop : 0;
+    const vvBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+
+    let visibleTop = vvTop;
+    let visibleBottom = vvBottom;
+    let currentScrollTop = window.scrollY;
+
+    if (scrollTarget instanceof HTMLElement) {
+      const containerRect = scrollTarget.getBoundingClientRect();
+      visibleTop = Math.max(visibleTop, containerRect.top);
+      visibleBottom = Math.min(visibleBottom, containerRect.bottom);
+      currentScrollTop = scrollTarget.scrollTop;
+    }
+
+    const viewHeight = visibleBottom - visibleTop;
+    if (viewHeight < 120) return;
+
+    // Account for the sticky metrics ribbon so the active line never hides behind it
+    const headerClearance = stickyHeight > 0 ? stickyHeight + 24 : 32;
+    const safeTop = visibleTop + Math.min(headerClearance, viewHeight * 0.28);
+    // Keep ~40% of visible height BELOW the active line so upcoming text & keyboards never obscure typing
+    const safeBottom = visibleTop + Math.max(viewHeight * 0.6, headerClearance + 56);
+
+    const charRowDocY = Math.round(charRect.top + currentScrollTop);
+    const outOfView = charRect.top < safeTop || charRect.bottom > safeBottom;
+
+    if (!force && !outOfView) {
+      return;
+    }
+
+    // Avoid cancelling an active smooth scroll animation when still typing across the same line
+    const now = performance.now();
+    const recentlyScrolledThisLine =
+      lastScrolledLineYRef.current !== null &&
+      Math.abs(charRowDocY - lastScrolledLineYRef.current) < 10 &&
+      now - lastScrollBehaviorTimeRef.current < 500;
+    if (!force && recentlyScrolledThisLine) {
+      return;
+    }
+
+    // Place the active line comfortably ~36% down from the top of the visible reading area
+    const desiredViewportY = visibleTop + Math.max(headerClearance + 8, Math.round(viewHeight * 0.36));
+    const delta = charRect.top - desiredViewportY;
+    if (Math.abs(delta) < 10) return;
+
+    const rapidScroll = now - lastScrollBehaviorTimeRef.current < 300;
+    lastScrolledLineYRef.current = charRowDocY;
+    lastScrollBehaviorTimeRef.current = now;
+
+    const prefersReduced =
+      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const behavior: ScrollBehavior =
+      options?.instant || prefersReduced || rapidScroll ? 'auto' : 'smooth';
+
+    scrollTarget.scrollBy({ top: delta, behavior });
+  };
+
   // Reset state cleanly when switching letters or languages
   useEffect(() => {
     isComposingRef.current = false;
+    hasUserTypedOrFocusedRef.current = false;
+    lastScrolledLineYRef.current = null;
     setTypedIndex(0);
     setPartialBuffer('');
     setComposingText('');
@@ -219,10 +334,18 @@ export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
     setElapsedSec(0);
     setFinishedResult(null);
     onProgressChange(0, 0);
+
+    const isFinePointer = window.matchMedia?.('(pointer: fine)').matches;
     if (inputRef.current) {
       inputRef.current.value = '';
-      inputRef.current.focus({ preventScroll: true });
+      // Avoid popping open mobile virtual keyboards unexpectedly on initial page load
+      if (!isInitialMountRef.current || isFinePointer) {
+        if (isFinePointer) {
+          inputRef.current.focus({ preventScroll: true });
+        }
+      }
     }
+    isInitialMountRef.current = false;
   }, [letter.id, language, onProgressChange]);
 
   // Live timer while actively typing
@@ -234,22 +357,56 @@ export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
     return () => window.clearInterval(interval);
   }, [startTime, finishedResult]);
 
-  // Keep active character gently scrolled into view across long two-page letters
+  // Follow the active character smoothly whenever typing progresses (not on initial page mount)
   useEffect(() => {
-    if (activeCharRef.current) {
-      activeCharRef.current.scrollIntoView({
-        block: 'nearest',
-        behavior: 'smooth'
-      });
-    }
-  }, [typedIndex]);
+    syncTextareaAnchor();
+    if (!hasUserTypedOrFocusedRef.current && typedIndex === 0) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      syncTextareaAnchor();
+      ensureActiveLineVisible();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typedIndex, letter.id, language]);
+
+  // Keep active line visible above mobile on-screen keyboard when visualViewport resizes
+  useEffect(() => {
+    if (!isFocused || finishedResult) return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    let timer = 0;
+    const handleViewportChange = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        syncTextareaAnchor();
+        ensureActiveLineVisible({ force: true });
+      }, 90);
+    };
+
+    vv.addEventListener('resize', handleViewportChange);
+    return () => {
+      window.clearTimeout(timer);
+      vv.removeEventListener('resize', handleViewportChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFocused, finishedResult]);
 
   const focusDesk = () => {
+    hasUserTypedOrFocusedRef.current = true;
+    syncTextareaAnchor();
     inputRef.current?.focus({ preventScroll: true });
+    window.requestAnimationFrame(() => {
+      syncTextareaAnchor();
+      ensureActiveLineVisible();
+    });
   };
 
   const handleRestart = () => {
     isComposingRef.current = false;
+    hasUserTypedOrFocusedRef.current = true;
+    lastScrolledLineYRef.current = null;
     setTypedIndex(0);
     setPartialBuffer('');
     setComposingText('');
@@ -264,12 +421,17 @@ export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
       inputRef.current.value = '';
       inputRef.current.focus({ preventScroll: true });
     }
+    window.requestAnimationFrame(() => {
+      syncTextareaAnchor();
+      ensureActiveLineVisible({ force: true });
+    });
   };
 
   const charsPerWord = language === 'zh' || language === 'ja' ? 2 : 5;
 
   const processInputText = (rawText: string) => {
     if (finishedResult || !rawText) return;
+    hasUserTypedOrFocusedRef.current = true;
 
     let remaining = rawText.replace(/\r\n?/g, '\n').normalize('NFC');
     if (!remaining) return;
@@ -479,15 +641,16 @@ export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
 
   return (
     <section
+      id="ll-desk"
       aria-label="Letter typing desk"
-      className={`relative rounded-xl border paper-texture overflow-hidden transition-colors duration-300 ${theme.sheetClass}`}
+      className={`relative rounded-xl border paper-texture overflow-x-clip scroll-mt-4 transition-colors duration-300 ${theme.sheetClass}`}
     >
       <BlackSmokeTransition key={letter.id} triggerKey={letter.id} />
       {/* Back & Forth Correspondence Switcher when letter has a paired reply or original */}
       {pairedLetter && onOpenPairedLetter && (
         <div
           aria-label="Correspondence thread navigation"
-          className={`relative z-10 grid grid-cols-1 sm:grid-cols-2 border-b divide-y sm:divide-y-0 sm:divide-x divide-black/10 dark:divide-white/10 ${theme.headerBorderClass}`}
+          className={`relative z-10 grid grid-cols-1 sm:grid-cols-2 rounded-t-xl border-b divide-y sm:divide-y-0 sm:divide-x divide-black/10 dark:divide-white/10 overflow-hidden ${theme.headerBorderClass}`}
         >
           <button
             type="button"
@@ -545,80 +708,87 @@ export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
         </div>
       )}
 
-      {/* Top quiet metrics & controls ribbon */}
+      {/* Sticky quiet metrics, controls & hairline progress ribbon */}
       <div
-        className={`relative z-10 px-6 py-3.5 border-b flex flex-wrap items-center justify-between gap-4 ${theme.headerBorderClass}`}
+        ref={stickyHeaderRef}
+        className={`sticky top-0 z-20 backdrop-blur-md ${STICKY_BAR_BG[skin]} ${
+          pairedLetter && onOpenPairedLetter ? '' : 'rounded-t-xl'
+        }`}
       >
-        <div className="flex flex-wrap items-center gap-4 sm:gap-5 text-xs text-[#6E655B] dark:text-[#9E9387]">
-          <div>
-            <span className="mr-2">{ui.pace}</span>
-            <span className={`font-metrics text-sm font-medium ${theme.titleClass}`}>
-              {finishedResult ? finishedResult.wpm : liveWpm} wpm
-            </span>
-          </div>
-          <span aria-hidden="true" className="text-[#D4CBBE] dark:text-[#3A322D]">
-            ·
-          </span>
-          <div>
-            <span className="mr-2">{ui.accuracy}</span>
-            <span className={`font-metrics text-sm font-medium ${theme.titleClass}`}>
-              {finishedResult ? finishedResult.accuracy : liveAccuracy}%
-            </span>
-          </div>
-          <span aria-hidden="true" className="text-[#D4CBBE] dark:text-[#3A322D]">
-            ·
-          </span>
-          <div>
-            <span className="mr-2">{ui.time}</span>
-            <span className={`font-metrics text-sm font-medium ${theme.titleClass}`}>
-              {formatTime(elapsedSec)}
-            </span>
-          </div>
-          {hasTwoPages && (
-            <>
-              <span aria-hidden="true" className="text-[#D4CBBE] dark:text-[#3A322D]">
-                ·
-              </span>
-              <div>
-                <span className={`font-metrics text-xs font-medium ${theme.titleClass}`}>
-                  {ui.page} {currentPage} {ui.of} 2
-                </span>
-              </div>
-            </>
-          )}
-          {bestResult && (
-            <>
-              <span aria-hidden="true" className="hidden sm:inline text-[#D4CBBE] dark:text-[#3A322D]">
-                ·
-              </span>
-              <div className="hidden sm:block">
-                <span className="mr-1.5">{ui.best}</span>
-                <span className={`font-metrics text-xs font-medium ${theme.accentTextClass}`}>
-                  {bestResult.wpm} wpm
-                </span>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleRestart}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[#6E655B] dark:text-[#9E9387] hover:text-[#1C1917] dark:hover:text-[#EFE9DF] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>{ui.restart}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Subtle hairline progress track */}
-      <div className="relative z-10 h-[2px] w-full bg-black/5 dark:bg-white/5 overflow-hidden">
         <div
-          className={`h-full transition-all duration-150 ease-out ${theme.caretClass}`}
-          style={{ width: `${(typedIndex / Math.max(1, targetClusters.length)) * 100}%` }}
-        />
+          className={`px-6 py-3.5 border-b flex flex-wrap items-center justify-between gap-4 ${theme.headerBorderClass}`}
+        >
+          <div className="flex flex-wrap items-center gap-4 sm:gap-5 text-xs text-[#6E655B] dark:text-[#9E9387]">
+            <div>
+              <span className="mr-2">{ui.pace}</span>
+              <span className={`font-metrics text-sm font-medium ${theme.titleClass}`}>
+                {finishedResult ? finishedResult.wpm : liveWpm} wpm
+              </span>
+            </div>
+            <span aria-hidden="true" className="text-[#D4CBBE] dark:text-[#3A322D]">
+              ·
+            </span>
+            <div>
+              <span className="mr-2">{ui.accuracy}</span>
+              <span className={`font-metrics text-sm font-medium ${theme.titleClass}`}>
+                {finishedResult ? finishedResult.accuracy : liveAccuracy}%
+              </span>
+            </div>
+            <span aria-hidden="true" className="text-[#D4CBBE] dark:text-[#3A322D]">
+              ·
+            </span>
+            <div>
+              <span className="mr-2">{ui.time}</span>
+              <span className={`font-metrics text-sm font-medium ${theme.titleClass}`}>
+                {formatTime(elapsedSec)}
+              </span>
+            </div>
+            {hasTwoPages && (
+              <>
+                <span aria-hidden="true" className="text-[#D4CBBE] dark:text-[#3A322D]">
+                  ·
+                </span>
+                <div>
+                  <span className={`font-metrics text-xs font-medium ${theme.titleClass}`}>
+                    {ui.page} {currentPage} {ui.of} 2
+                  </span>
+                </div>
+              </>
+            )}
+            {bestResult && (
+              <>
+                <span aria-hidden="true" className="hidden sm:inline text-[#D4CBBE] dark:text-[#3A322D]">
+                  ·
+                </span>
+                <div className="hidden sm:block">
+                  <span className="mr-1.5">{ui.best}</span>
+                  <span className={`font-metrics text-xs font-medium ${theme.accentTextClass}`}>
+                    {bestResult.wpm} wpm
+                  </span>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleRestart}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[#6E655B] dark:text-[#9E9387] hover:text-[#1C1917] dark:hover:text-[#EFE9DF] hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{ui.restart}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Subtle hairline progress track */}
+        <div className="h-[2px] w-full bg-black/5 dark:bg-white/5 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-150 ease-out ${theme.caretClass}`}
+            style={{ width: `${(typedIndex / Math.max(1, targetClusters.length)) * 100}%` }}
+          />
+        </div>
       </div>
 
       {/* Optional keyboard / IME hint for multilingual typists */}
@@ -641,6 +811,7 @@ export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
         className="relative p-4 sm:p-6 cursor-text"
       >
         <div
+          ref={innerFrameRef}
           className={`relative rounded-lg px-5 sm:px-8 py-6 sm:py-8 min-h-[340px] transition-colors duration-300 ${theme.innerFrameClass}`}
         >
           <textarea
@@ -662,10 +833,10 @@ export const TypingLetterSheet: React.FC<TypingLetterSheetProps> = ({
             autoCorrect="off"
             autoComplete="off"
             spellCheck={false}
-            className="absolute top-6 left-6 opacity-0 w-px h-px pointer-events-none"
+            className="absolute top-6 left-6 opacity-0 w-px h-px text-base pointer-events-none"
           />
 
-          <div className="max-w-2xl mx-auto">
+          <div className="max-w-2xl mx-auto pb-8">
             {/* Skin-specific SVG crests, fold lines, postmarks, or colorful floral letterhead */}
             <LetterSkinDecorations
               skin={skin}

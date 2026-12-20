@@ -68,7 +68,7 @@ export const LetterArchiveSection: React.FC<LetterArchiveSectionProps> = ({
   ];
 
   return (
-    <section id="ll-archive" className="pt-14 pb-12 border-t border-[#E4DDD0] dark:border-[#2E2824]">
+    <section id="ll-archive" className="pt-14 pb-12 border-t border-[#E4DDD0] dark:border-[#2E2824] scroll-mt-4">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
         <div>
           <p className="text-xs font-ui text-[#6E655B] dark:text-[#9E9387] tracking-wide">

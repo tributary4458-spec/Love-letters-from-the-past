@@ -247,10 +247,12 @@ export const LoveLettersSection: React.FC<LoveLettersSectionProps> = ({
   const handleSelectLetter = (letterId: string) => {
     setActiveLetterId(letterId);
     setActiveSection('practice');
-    const el = document.getElementById('ll-practice');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById('ll-desk') ?? document.getElementById('ll-practice');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
   };
 
   const getOrderedExchanges = () =>
@@ -373,7 +375,7 @@ export const LoveLettersSection: React.FC<LoveLettersSectionProps> = ({
         )}
 
         {/* Editorial Title Header & Language / Collection / Skin Toolbar */}
-        <section id="ll-practice" className="pb-8">
+        <section id="ll-practice" className="pb-8 scroll-mt-4">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E4DDD0] dark:border-[#2E2824] pb-6">
             <div>
               <p className="text-xs font-ui text-[#6E655B] dark:text-[#9E9387] tracking-wide">

@@ -32,7 +32,7 @@ export const KeepsakesSection: React.FC<KeepsakesSectionProps> = ({
       {/* Personal Keepsakes Log */}
       <section
         id="ll-keepsakes"
-        className="pt-12 pb-10 border-t border-[#E4DDD0] dark:border-[#2E2824]"
+        className="pt-12 pb-10 border-t border-[#E4DDD0] dark:border-[#2E2824] scroll-mt-4"
       >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
           <div>
@@ -125,7 +125,7 @@ export const KeepsakesSection: React.FC<KeepsakesSectionProps> = ({
       {/* About Section */}
       <section
         id="ll-about"
-        className="pt-12 pb-16 border-t border-[#E4DDD0] dark:border-[#2E2824]"
+        className="pt-12 pb-16 border-t border-[#E4DDD0] dark:border-[#2E2824] scroll-mt-4"
       >
         <div className="max-w-2xl">
           <p className="text-xs font-ui text-[#6E655B] dark:text-[#9E9387] tracking-wide">
